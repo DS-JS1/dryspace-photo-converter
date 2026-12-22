@@ -75,8 +75,16 @@ def natural_key(p: Path | str):
     return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", s)]
 
 
+RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+MAX_NAME = 80
+
+
 def clean_name(s: str, fallback: str = "Photo") -> str:
-    s = BAD_NAME_CHARS.sub("", s).strip().strip(".")
+    """Make a section name safe as a Windows folder/file name."""
+    s = BAD_NAME_CHARS.sub("", s).strip().strip(". ")
+    s = s[:MAX_NAME].rstrip(". ")
+    if s.split(".")[0].strip().upper() in RESERVED_NAMES:
+        s += "_"
     return s or fallback
 
 

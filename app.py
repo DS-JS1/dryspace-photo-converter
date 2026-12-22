@@ -36,7 +36,7 @@ from tkinterdnd2 import DND_FILES, TkinterDnD
 import core
 
 APP_NAME = "Dryspace Photo Converter"
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 REPO = "DS-JS1/dryspace-photo-converter"
 FEEDBACK_EMAIL = "jamie@dryspace.com.au"
 RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
@@ -127,13 +127,15 @@ class Tile:
 
 
 class Section:
-    def __init__(self, name: str):
+    def __init__(self, name: str, trash: bool = False):
+        self.trash = trash                # the "Recently removed" holding section (never converted)
         self.name = tk.StringVar(value=name)
         self.tiles: list[Tile] = []
         self.frame: tk.Frame | None = None
         self.count: tk.Label | None = None
         self.entry: tk.Entry | None = None
         self.up: tk.Button | None = None
+        self.warn: tk.Label | None = None
         self.down: tk.Button | None = None
 
 
@@ -222,9 +224,12 @@ class Board:
             top = y
             n = len(sec.tiles)
             sec.count.configure(text=f"{n} photo{'s' if n != 1 else ''}")
+            if sec.warn is not None:
+                typed, safe = sec.name.get().strip(), core.clean_name(sec.name.get(), "Section")
+                sec.warn.configure(text=f"Folder name: {safe}" if typed and typed != safe else "")
             if sec.up is not None:
                 sec.up.configure(state="normal" if gi > 1 else "disabled")
-                sec.down.configure(state="normal" if gi < len(app.sections) - 1 else "disabled")
+                sec.down.configure(state="normal" if gi < app.last_movable else "disabled")
             c.create_window(self.PAD, y, anchor="nw", window=sec.frame, width=max(100, W - 2 * self.PAD - 4))
             y += 38
             rows = max(1, math.ceil(n / cols))
@@ -385,7 +390,7 @@ class App:
 
     def _session_data(self) -> dict:
         return {"saved": time.strftime("%Y-%m-%d %H:%M:%S"), "version": VERSION, "sections": [
-            {"name": s.name.get(), "tiles": [
+            {"name": s.name.get(), "trash": s.trash, "tiles": [
                 {"path": str(t.item.path), "base_dir": str(t.item.base_dir), "from_zip": t.item.from_zip,
                  "origin": t.item.origin, "fixed_out": t.item.fixed_out} for t in s.tiles]}
             for s in self.sections]}
@@ -438,12 +443,14 @@ class App:
         have = {t.item.path for t in self.flat()}
         missing = 0
         for i, sd in enumerate(d["sections"]):
-            if i == 0:
+            if sd.get("trash"):
+                sec = self._get_trash()
+            elif i == 0:
                 sec = self.sections[0]
             else:
                 sec = Section(sd.get("name", f"Section {i}"))
                 self._make_section_widgets(sec, self.boards[1].canvas, deletable=True)
-                self.sections.append(sec)
+                self.sections.insert(self.last_movable + 1, sec)
             if i == 0 and sd.get("name"):
                 sec.name.set(sd["name"])
             for td in sd.get("tiles", []):
@@ -744,6 +751,8 @@ class App:
             sec.up = tk.Button(f, text="\u25B2", width=3, command=lambda: self.move_section(sec, -1), relief="flat",
                                bg="#33497A", fg="white", disabledforeground="#6F7FA3", font=("Segoe UI", 8))
             sec.up.pack(side="right", padx=1)
+        sec.warn = tk.Label(f, text="", bg=NAVY, fg=GOLD, font=("Segoe UI", 8, "italic"))
+        sec.warn.pack(side="right", padx=(0, 6))
         e = tk.Entry(f, textvariable=sec.name, width=10, font=("Segoe UI", 10, "bold"))
         e.pack(side="left", fill="x", expand=True, pady=4, padx=(0, 6))
         e.bind("<KeyRelease>", lambda ev: self.schedule_layout())
@@ -755,10 +764,63 @@ class App:
             w.bind("<MouseWheel>", wheel)
         sec.frame, sec.entry = f, e
 
+    @property
+    def last_movable(self) -> int:
+        return max(i for i, s in enumerate(self.sections) if not s.trash)
+
+    @property
+    def trash(self) -> Section | None:
+        return next((s for s in self.sections if s.trash), None)
+
+    def _get_trash(self) -> Section:
+        t = self.trash
+        if t is None:
+            t = Section("Recently removed", trash=True)
+            f = tk.Frame(self.boards[1].canvas, bg="#7A2E2E")
+            t.count = tk.Label(f, text="", bg="#7A2E2E", fg="#FFD27A", font=("Segoe UI", 9, "bold"), width=10, anchor="w")
+            t.count.pack(side="left", padx=(8, 4))
+            tk.Label(f, text="Recently removed - these are NOT converted. Drag a photo back up into a section to restore it.",
+                     bg="#7A2E2E", fg="white", font=("Segoe UI", 9)).pack(side="left", padx=(0, 4), pady=6)
+            for text, cmd in (("Empty", self.empty_trash), ("Restore all", self.restore_all)):
+                tk.Button(f, text=text, command=cmd, relief="flat", bg="#A04545", fg="white",
+                          font=("Segoe UI", 8)).pack(side="right", padx=(4, 8))
+
+            def wheel(ev, c=self.boards[1].canvas):
+                c.yview_scroll(int(-ev.delta / 120) * 2, "units")
+                return "break"
+            for w in (f, *f.winfo_children()):
+                w.bind("<MouseWheel>", wheel)
+            t.frame = f
+            self.sections.append(t)                      # always the last section
+        return t
+
+    def restore_all(self):
+        t = self.trash
+        if t and t.tiles:
+            n = len(t.tiles)
+            self.sections[0].tiles.extend(t.tiles)
+            t.tiles = []
+            self.log(f"Restored {n} photo(s) to '{self.sections[0].name.get()}'.")
+            self.layout()
+
+    def empty_trash(self):
+        t = self.trash
+        if t and t.tiles and messagebox.askyesno(
+                APP_NAME, f"Remove these {len(t.tiles)} photo(s) from the board for good?\n\n(Your files on disk are not touched.)"):
+            self.selected -= set(t.tiles)
+            t.tiles = []
+            self.layout()
+
+    def _tidy_trash(self):
+        t = self.trash
+        if t is not None and not t.tiles:
+            self.sections.remove(t)
+            t.frame.destroy()
+
     def move_section(self, sec: Section, d: int):
         i = self.sections.index(sec)
         j = i + d
-        if i < 1 or j < 1 or j >= len(self.sections):
+        if sec.trash or i < 1 or j < 1 or j > self.last_movable:
             return
         self.sections[i], self.sections[j] = self.sections[j], self.sections[i]
         self.layout()
@@ -773,9 +835,9 @@ class App:
                 break
 
     def add_section(self):
-        sec = Section(f"Section {len(self.sections)}")
+        sec = Section(f"Section {sum(1 for s in self.sections if not s.trash)}")
         self._make_section_widgets(sec, self.boards[1].canvas, deletable=True)
-        self.sections.append(sec)
+        self.sections.insert(self.last_movable + 1, sec)
         self.layout()
         self.root.update_idletasks()
         self.boards[1].canvas.yview_moveto(1.0)
@@ -792,12 +854,12 @@ class App:
 
     def _fill_move_menu(self):
         self.movemenu.delete(0, "end")
-        for sec in self.sections:
+        for sec in (s for s in self.sections if not s.trash):
             self.movemenu.add_command(label=sec.name.get() or "(no name)", command=lambda s=sec: self.move_selected_to(s))
 
     def _fill_copy_menu(self):
         self.copymenu.delete(0, "end")
-        for sec in self.sections:
+        for sec in (s for s in self.sections if not s.trash):
             self.copymenu.add_command(label=sec.name.get() or "(no name)", command=lambda s=sec: self.copy_selected_to(s))
 
     def _selected_in_order(self) -> list[Tile]:
@@ -805,7 +867,7 @@ class App:
 
     def copy_selected_to(self, target: Section):
         src = self._selected_in_order()
-        if not src:
+        if not src or target.trash:
             self.log("Select a photo first, then choose a section to copy it to.")
             return
         target.tiles.extend(Tile(replace(t.item)) for t in src)
@@ -817,6 +879,8 @@ class App:
             return "break"
         n = 0
         for s in self.sections:
+            if s.trash:
+                continue
             out: list[Tile] = []
             for t in s.tiles:
                 out.append(t)
@@ -839,7 +903,7 @@ class App:
     def paste_clip(self):
         if self.busy or not self._clip:
             return "break"
-        target = self.active_sec if self.active_sec in self.sections else self.sections[0]
+        target = self.active_sec if self.active_sec in self.sections and not self.active_sec.trash else self.sections[0]
         new = [Tile(replace(it)) for it in self._clip]
         at = target.tiles.index(self.cursor) + 1 if self.cursor in target.tiles else len(target.tiles)
         target.tiles[at:at] = new
@@ -868,13 +932,15 @@ class App:
         return next((s for s in self.sections if tile in s.tiles), None)
 
     def stem_for(self, sec: Section, idx: int, tile: Tile) -> str | None:
-        if not self.v["rename"].get():
+        if sec.trash or not self.v["rename"].get():
             return None
         n = self._int(self.v["start"].get(), 1) + idx
         digits = self._int(self.v["digits"].get(), 2, 1, 6)
         return f"{core.clean_name(sec.name.get())}_{n:0{digits}d}"
 
     def display_name(self, sec: Section, idx: int, tile: Tile) -> str:
+        if sec.trash:
+            return tile.item.path.name
         stem = self.stem_for(sec, idx, tile)
         ext = ".jpg" if self.v["mode"].get() == "convert" else tile.item.path.suffix
         if stem:
@@ -893,15 +959,22 @@ class App:
         if self.busy:
             self.log("Busy - add photos when the current job has finished.")
             return
-        section = section or self.sections[0]
+        section = section if section is not None and not section.trash else self.sections[0]
         if any(str(p).lower().endswith(".pdf") for p in paths):
             self.log("Reading PDF pages... please wait.")
             self.root.update_idletasks()
         items, notes = core.collect(paths, self.subfolder(), self.tmp)
-        have = {t.item.path for t in self.flat()}
+        trash = self.trash
+        removed = {t.item.path: t for t in trash.tiles} if trash else {}
+        have = {t.item.path for t in self.flat()} - set(removed)
         added = 0
         for it in items:
             if it.path in have:
+                continue
+            if it.path in removed:                      # it was removed earlier: put that one back
+                trash.tiles.remove(removed.pop(it.path))
+                section.tiles.append(Tile(it))
+                added += 1
                 continue
             section.tiles.append(Tile(it))
             self._want_thumb(it.path)
@@ -936,8 +1009,12 @@ class App:
     def remove(self):
         if self.busy:
             return
-        for s in self.sections:
+        gone = [t for s in self.sections if not s.trash for t in s.tiles if t in self.selected]
+        for s in self.sections:                         # photos already in "Recently removed" are dropped from the board
             s.tiles = [t for t in s.tiles if t not in self.selected]
+        if gone:
+            self._get_trash().tiles.extend(gone)
+            self.log(f"Removed {len(gone)} photo(s). They are in 'Recently removed' at the bottom, so you can drag them back.")
         self.selected.clear()
         self.cursor = self.anchor = None
         self.layout()
@@ -947,12 +1024,18 @@ class App:
         if self.busy:
             return
         if (self.flat() or len(self.sections) > 1) and not messagebox.askyesno(
-                APP_NAME, "Clear all photos and sections from the board?\n\n(Your files on disk are not touched.)"):
+                APP_NAME, "Clear all photos and sections from the board?\n\n"
+                "The photos go to 'Recently removed' at the bottom so you can get them back. (Your files on disk are not touched.)"):
             return
+        gone = [t for s in self.sections if not s.trash for t in s.tiles]
+        trash = self.trash
         for s in self.sections[1:]:
-            s.frame.destroy()
-        del self.sections[1:]
+            if not s.trash:
+                s.frame.destroy()
+        self.sections[:] = [self.sections[0]] + ([trash] if trash else [])
         self.sections[0].tiles.clear()
+        if gone:
+            self._get_trash().tiles.extend(gone)
         self.selected.clear()
         self.cursor = self.anchor = self.prev_tile = None
         self.set_preview(None)
@@ -1052,7 +1135,9 @@ class App:
             self.prevcap.configure(text="")
             return
         sec = self.section_of(tile)
-        if sec:
+        if sec and sec.trash:
+            self.prevcap.configure(text=f"{tile.item.path.name}\nRemoved - not converted. Drag it back into a section to restore it.")
+        elif sec:
             idx = sec.tiles.index(tile)
             self.prevcap.configure(text=f"{tile.item.path.name}\n{sec.name.get()}  |  will be saved as {self.display_name(sec, idx, tile)}")
         self._render_preview()
@@ -1137,6 +1222,7 @@ class App:
 
     def layout(self):
         self._relayout_job = None
+        self._tidy_trash()
         for b in self.boards:
             b.layout()
         self._autosave_soon()
@@ -1382,6 +1468,8 @@ class App:
         dest = Path(self.v["dest"].get().strip()) if dm == "dir" else None
         jobs = []
         for sec in self.sections:
+            if sec.trash:
+                continue
             for i, t in enumerate(sec.tiles):
                 if mode == "rename":
                     out = t.item.path.parent
@@ -1454,21 +1542,45 @@ class App:
         self.log(msg)
         if bad:
             self.log("Failed photos were NOT touched: " + ", ".join(r.src.name for r in bad))
-        if self.v["mode"].get() == "rename":
-            done = {r.src for r in ok}
-            for s in self.sections:
-                s.tiles = [t for t in s.tiles if t.item.path not in done]
-        else:
-            okids = {id(j.item) for j, r in zip(jobs, res) if r.ok}     # one result per job, in order
-            for s in self.sections:
-                s.tiles = [t for t in s.tiles if id(t.item) not in okids]
+        renamed = {r.src: r.out for r in ok if r.out and r.out != r.src} if self.v["mode"].get() == "rename" else {}
+        for s in self.sections:                          # renamed files keep their tile, pointing at the new name
+            for t in s.tiles:
+                if t.item.path in renamed:
+                    t.item.path = renamed[t.item.path]
+                    self._want_thumb(t.item.path)
+        okids = {id(j.item) for j, r in zip(jobs, res) if r.ok} if self.v["mode"].get() != "rename" else set()
+        gone_ids = {id(j.item) for j, r in zip(jobs, res) if r.ok and r.deleted}      # original no longer exists
         order = self.flat()
         self.selected = {t for t in self.selected if t in order}
         if self.cursor not in order:
             self.cursor = self.anchor = None
         self.auto_pending = False
         self.layout()
-        messagebox.showinfo(APP_NAME, msg + ("\n\nSome photos failed - see the log. Originals were kept." if bad else ""))
+        tail = "\n\nSome photos failed - see the log. Originals were kept." if bad else ""
+        n_ok = len(okids) or len(renamed) or len(ok)
+        if n_ok and messagebox.askyesno(
+                APP_NAME, msg + tail + f"\n\nClear the {len(okids) or n_ok} finished photo(s) from the board?\n\n"
+                "Yes: clear them (your sections stay, ready for the next batch).\n"
+                "No: keep everything here so you can make changes and run it again.", default="no"):
+            for s in self.sections:
+                s.tiles = [t for t in s.tiles if id(t.item) not in okids and id(t.item) not in gone_ids]
+            if renamed:
+                newp = set(renamed.values())
+                for s in self.sections:
+                    s.tiles = [t for t in s.tiles if t.item.path not in newp]
+            self.selected = {t for t in self.selected if t in self.flat()}
+            if self.cursor not in self.flat():
+                self.cursor = self.anchor = None
+            self.layout()
+        else:
+            if not n_ok:
+                messagebox.showinfo(APP_NAME, msg + tail)
+            else:
+                self.log("Board kept as it was. Use Clear all or Remove when you want to empty it.")
+            if gone_ids:
+                for s in self.sections:                  # originals deleted from disk: those tiles can no longer be shown
+                    s.tiles = [t for t in s.tiles if id(t.item) not in gone_ids]
+                self.layout()
 
     def open_out(self):
         dirs = [d for d in self.out_dirs if d.exists()]

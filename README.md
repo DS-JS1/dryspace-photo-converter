@@ -31,3 +31,8 @@ Source code: GNU GPL v3 or later (see `LICENSE`). The Windows build of pillow-he
 - Put one photo in several sections: "Copy to...", Ctrl+C then Ctrl+V, or Ctrl+D to duplicate. Your original files are never changed.
 - Zoom the large preview with the mouse wheel; drag to move, double-click to reset.
 - Autosave: your sections and photos are saved as you work, and the app offers to restore them if it was closed or stopped unexpectedly.
+
+## What's new in 1.0.4
+- "Recently removed": photos you remove are kept in a red section at the bottom. Drag them back, or click Restore all.
+- After a run, the app asks whether to clear the finished photos instead of clearing them straight away.
+- Section names show the safe folder name they will be saved under when it differs from what you typed.
