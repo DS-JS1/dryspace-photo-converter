@@ -35,7 +35,7 @@ from tkinterdnd2 import DND_FILES, TkinterDnD
 import core
 
 APP_NAME = "Dryspace Photo Converter"
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 REPO = "DS-JS1/dryspace-photo-converter"
 FEEDBACK_EMAIL = "jamie@dryspace.com.au"
 RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
@@ -1270,6 +1270,16 @@ class App:
                             "It replaces the old version. Your settings stay the same.")
 
     def watch_video(self):
+        """Play the video that the installer put next to the app. Fall back to the online copy if it is missing."""
+        name = "Dryspace_Photo_Converter_User_Guide.mp4"
+        here = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent / "media"
+        mp4 = here / name
+        if mp4.exists():
+            try:
+                os.startfile(mp4)
+                return
+            except OSError:
+                pass
         webbrowser.open(VIDEO_URL)
 
     def about(self):

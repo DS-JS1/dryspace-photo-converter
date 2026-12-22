@@ -9,6 +9,7 @@ python -m PyInstaller --noconfirm --onefile --windowed --name DryspacePhotoConve
   --add-data "$here\logo.png;." --add-data "$here\icon.png;." --add-data "$here\guide;guide" `
   --collect-all tkinterdnd2 --collect-all pillow_heif --collect-all pypdfium2 --collect-all pypdfium2_raw `
   --distpath "$b\dist" --workpath "$b\work" --specpath $b "$here\app.py"
+if (-not (Test-Path "$here\media\Dryspace_Photo_Converter_User_Guide.mp4")) { throw 'Put Dryspace_Photo_Converter_User_Guide.mp4 in the media folder first (it is not kept in git; get it from the GitHub release).' }
 New-Item -ItemType Directory -Force "$here\build", "$here\dist" | Out-Null
 Copy-Item "$b\dist\DryspacePhotoConverter.exe" "$here\build\DryspacePhotoConverter.exe" -Force
 $iscc = Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'

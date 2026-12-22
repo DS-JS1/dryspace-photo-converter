@@ -19,7 +19,7 @@ All work happens on your own computer. Nothing is uploaded.
 The menu has **Send feedback**. It opens an email to the developer. Please do not include private details.
 
 ## Build from source
-Needs Python 3, Pillow, pillow-heif, pypdfium2, tkinterdnd2, send2trash, PyInstaller and [Inno Setup 6](https://jrsoftware.org/isinfo.php). Run `powershell -File Build.ps1`.
+Needs Python 3, Pillow, pillow-heif, pypdfium2, tkinterdnd2, send2trash, PyInstaller and [Inno Setup 6](https://jrsoftware.org/isinfo.php). Download `Dryspace_Photo_Converter_User_Guide.mp4` from the latest release into a `media` folder (it is not kept in git), then run `powershell -File Build.ps1`. The installer puts the video next to the app, so the guide works offline.
 
 ## Licence
 Source code: GNU GPL v3 or later (see `LICENSE`). The Windows build of pillow-heif bundles GPL and LGPL libraries, listed in `THIRD_PARTY_NOTICES.txt`. The Dryspace name and logo belong to Dryspace Solutions and are not covered by the licence. Provided as it is, with no warranty.

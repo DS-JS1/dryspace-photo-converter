@@ -36,6 +36,7 @@ Name: "contextmenu"; Description: "Add Dryspace Photos to the right-click menu f
 
 [Files]
 Source: "..\build\DryspacePhotoConverter.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\media\Dryspace_Photo_Converter_User_Guide.mp4"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
