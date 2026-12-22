@@ -35,13 +35,13 @@ from tkinterdnd2 import DND_FILES, TkinterDnD
 import core
 
 APP_NAME = "Dryspace Photo Converter"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 REPO = "DS-JS1/dryspace-photo-converter"
 FEEDBACK_EMAIL = "jamie@dryspace.com.au"
 RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
 VIDEO_URL = f"https://github.com/{REPO}/releases/latest/download/Dryspace_Photo_Converter_User_Guide.mp4"
 GUIDE_STEPS = [
-    ("Add your photos", "Drag photos, a folder, a PDF, or a Google Photos zip straight onto the window, or click Add photos. Each PDF page becomes a photo."),
+    ("Add your photos", "You can drag photos, a folder, a PDF, or a Google Photos zip file straight onto the window, right-click a PDF, or click Add photos. Drop a PDF on a section to put all its pages there. Each PDF page becomes a photo."),
     ("Look at each photo", "Hover your pointer over any photo to see it large at the top right."),
     ("Make a section", "Click Add section, then type a clear name like Garage or Stairs."),
     ("Move photos into sections", "Drag a single photo straight into a section to file it. To move a few at once, drag a box around the photos you want. Then drag them together into the section, and they stay in order."),
@@ -50,6 +50,7 @@ GUIDE_STEPS = [
     ("Choose what to do and where to save", "Select Convert to JPG to strip hidden metadata, and save the clean files in a subfolder called JPG."),
     ("Convert the photos", "Click Convert photos. The app converts and checks every JPG, then shows a done message."),
     ("Find your new photos", "Click Open output folder to jump straight to your new JPGs."),
+    ("Working with PDFs", "Drag a PDF onto the window, drop it on a section, right-click it, or use Add photos. Every page becomes a photo, in page order. Move, reorder, rename and convert the pages as normal. Pages save as clean JPGs with no metadata, in a folder next to the PDF, unless you pick another folder. The original PDF is never changed or deleted. A password-protected or damaged PDF is skipped, and the log says so."),
 ]
 GUIDE_WARNING = "Warning: The delete option sends your HEIC files to the Recycle Bin. It does this only after the app checks each JPG."
 PORT = 47615  # loopback only: lets several right-click launches join one window
