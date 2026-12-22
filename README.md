@@ -36,3 +36,6 @@ Source code: GNU GPL v3 or later (see `LICENSE`). The Windows build of pillow-he
 - "Recently removed": photos you remove are kept in a red section at the bottom. Drag them back, or click Restore all.
 - After a run, the app asks whether to clear the finished photos instead of clearing them straight away.
 - Section names show the safe folder name they will be saved under when it differs from what you typed.
+
+## What's new in 1.0.5
+- New video guide and in-app guide (13 steps) that show every feature, including sections, copying photos, zoom, autosave and Recently removed.

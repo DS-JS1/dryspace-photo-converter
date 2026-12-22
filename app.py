@@ -36,24 +36,27 @@ from tkinterdnd2 import DND_FILES, TkinterDnD
 import core
 
 APP_NAME = "Dryspace Photo Converter"
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 REPO = "DS-JS1/dryspace-photo-converter"
 FEEDBACK_EMAIL = "jamie@dryspace.com.au"
 RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
 VIDEO_URL = f"https://github.com/{REPO}/releases/latest/download/Dryspace_Photo_Converter_User_Guide.mp4"
 GUIDE_STEPS = [
-    ("Add your photos", "You can drag photos, a folder, a PDF, or a Google Photos zip file straight onto the window, right-click a PDF, or click Add photos. Drop a PDF on a section to put all its pages there. Each PDF page becomes a photo."),
-    ("Look at each photo", "Hover your pointer over any photo to see it large at the top right."),
-    ("Make a section", "Click Add section, then type a clear name like Garage or Stairs."),
-    ("Move photos into sections", "Drag a single photo straight into a section to file it. To move a few at once, drag a box around the photos you want. Then drag them together into the section, and they stay in order."),
-    ("Put the photos in order", "Drag any photo left or right inside a section to change its order. The number on each card updates automatically."),
-    ("Set the new names", "Tick Rename photos so each section is numbered on its own, like Garage 01, Garage 02, and Garage 03."),
-    ("Choose what to do and where to save", "Select Convert to JPG to strip hidden metadata, and save the clean files in a subfolder called JPG."),
-    ("Convert the photos", "Click Convert photos. The app converts and checks every JPG, then shows a done message."),
-    ("Find your new photos", "Click Open output folder to jump straight to your new JPGs."),
-    ("Working with PDFs", "Drag a PDF onto the window, drop it on a section, right-click it, or use Add photos. Every page becomes a photo, in page order. Move, reorder, rename and convert the pages as normal. Pages save as clean JPGs with no metadata, in a folder next to the PDF, unless you pick another folder. The original PDF is never changed or deleted. A password-protected or damaged PDF is skipped, and the log says so."),
+    ('Add your photos', 'Drag photos, a folder, a PDF, or a Google Photos zip file straight onto the window, right-click a PDF, or click Add photos. Drop a PDF on a section to put all its pages there. Each PDF page becomes a photo.'),
+    ('Look at and zoom each photo', 'Hover your pointer over any photo to see it large at the top right. Scroll your mouse wheel over the preview to zoom in up to 8x, then drag to pan around. Double-click the preview or click Fit to reset the view.'),
+    ('Make and name sections', 'Click + Add section, then type a clear name in the wide name box. Each section shows its photo count on the left. If a name uses a character Windows does not allow in folders, a small note shows the safe folder name it will use instead.'),
+    ('Group and scroll your sections', 'Click the up or down arrow buttons on a section header to move sections into the order you want. The top Photos section always stays at the top. Scroll your mouse wheel anywhere over the list, even over section headers, to scroll smoothly.'),
+    ('Move photos into sections', 'Drag a single photo straight into a section to file it. To move several at once, drag a box around the photos you want, then drag them together or click Move to in the toolbar. They stay in order.'),
+    ('Use a photo in more than one section', 'Select a photo, click Copy to, and choose another section. You can also press Ctrl+C, click a section, and press Ctrl+V, or press Ctrl+D to copy a photo right next to itself. The original file is never changed.'),
+    ('Put the photos in order', 'Drag any photo left or right inside a section to change its order. The number on each card updates automatically.'),
+    ('Get back a removed photo', 'When you select a photo and click Remove or press Delete, a red Recently removed section appears at the bottom. Photos inside it are not converted. Drag a photo back into any section, click Restore all to bring them all back, or click Empty to clear the list for good.'),
+    ('Set the new names', 'Tick Rename photos so each section is numbered on its own, like Garage_01, Garage_02, and Garage_03.'),
+    ('Choose what to do and where to save', 'Select Convert to JPG to remove hidden metadata, and save the clean files in a subfolder called JPG, or in <name>_converted for zip files and PDFs.'),
+    ('Convert the photos', 'Click Convert photos. The app converts and checks every JPG, then shows a done message. When it finishes, it asks whether to clear the finished photos from the board. Click No to keep them and run again, or Yes to clear photos and keep your empty sections.'),
+    ('Find your new photos and autosave', "Click Open output folder to jump straight to your new JPGs. The app also autosaves your sections and photos as you work. Next time you open the app, click Yes on 'Restore your last session?' to bring everything back."),
+    ('Working with PDFs', 'Drag a PDF onto the window, drop it onto a section, right-click a PDF, or click Add photos and choose a PDF. Each page becomes a photo in page order. Pages save as clean JPGs with no metadata in <name>_converted next to the PDF (200 DPI normal pages, up to 4096 px photo pages). Photos from a zip or PDF are never deleted. Password-protected or damaged PDFs are logged and skipped.'),
 ]
-GUIDE_WARNING = "Warning: The delete option sends your HEIC files to the Recycle Bin. It does this only after the app checks each JPG."
+GUIDE_WARNING = 'Warning: The delete option sends your HEIC files to the Recycle Bin. It does this only after the app checks each JPG. Photos from a zip or PDF are never deleted.'
 PORT = 47615  # loopback only: lets several right-click launches join one window
 SESSION = Path(os.environ.get("APPDATA", str(Path.home()))) / "Dryspace_Photo_Converter_Friends" / "session.json"
 WORK = SESSION.parent / "work"     # extracted zip/PDF pages, kept so a saved session can be restored
