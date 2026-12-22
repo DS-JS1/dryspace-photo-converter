@@ -1,0 +1,9 @@
+DRYSPACE PHOTO CONVERTER - TERMS OF USE
+
+This program is free. You may use it and share it.
+
+It is provided "as it is", with no warranty of any kind. Dryspace Solutions is not responsible for lost or damaged photos or files. Keep a copy of your originals until you have checked the results.
+
+All work happens on your own computer. Your photos are not uploaded. The program asks GitHub once at start whether a new version exists (this sends a normal web request, your IP address, and nothing else).
+
+The program's source code is released under the GNU General Public License v3 or later (see LICENSE.txt in the install folder). It includes open-source components, listed in THIRD_PARTY_NOTICES.txt. The Dryspace name and logo belong to Dryspace Solutions and are not covered by that licence.
