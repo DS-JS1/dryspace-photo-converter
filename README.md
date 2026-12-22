@@ -23,3 +23,11 @@ Needs Python 3, Pillow, pillow-heif, pypdfium2, tkinterdnd2, send2trash, PyInsta
 
 ## Licence
 Source code: GNU GPL v3 or later (see `LICENSE`). The Windows build of pillow-heif bundles GPL and LGPL libraries, listed in `THIRD_PARTY_NOTICES.txt`. The Dryspace name and logo belong to Dryspace Solutions and are not covered by the licence. Provided as it is, with no warranty.
+
+## What's new in 1.0.3
+- Section header: photo count on the left and a wide name box, so long names fit.
+- Move sections up and down with the arrow buttons.
+- The mouse wheel scrolls continuously, including over section headers.
+- Put one photo in several sections: "Copy to...", Ctrl+C then Ctrl+V, or Ctrl+D to duplicate. Your original files are never changed.
+- Zoom the large preview with the mouse wheel; drag to move, double-click to reset.
+- Autosave: your sections and photos are saved as you work, and the app offers to restore them if it was closed or stopped unexpectedly.

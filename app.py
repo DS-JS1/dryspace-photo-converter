@@ -17,6 +17,7 @@ import sys
 import wave
 import tempfile
 import threading
+from dataclasses import replace
 import webbrowser
 import time
 import tkinter as tk
@@ -35,7 +36,7 @@ from tkinterdnd2 import DND_FILES, TkinterDnD
 import core
 
 APP_NAME = "Dryspace Photo Converter"
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 REPO = "DS-JS1/dryspace-photo-converter"
 FEEDBACK_EMAIL = "jamie@dryspace.com.au"
 RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
@@ -54,6 +55,8 @@ GUIDE_STEPS = [
 ]
 GUIDE_WARNING = "Warning: The delete option sends your HEIC files to the Recycle Bin. It does this only after the app checks each JPG."
 PORT = 47615  # loopback only: lets several right-click launches join one window
+SESSION = Path(os.environ.get("APPDATA", str(Path.home()))) / "Dryspace_Photo_Converter_Friends" / "session.json"
+WORK = SESSION.parent / "work"     # extracted zip/PDF pages, kept so a saved session can be restored
 SETTINGS = Path(os.environ.get("APPDATA", str(Path.home()))) / "Dryspace_Photo_Converter_Friends" / "settings.json"
 NAVY, GOLD, TEAL, GREY = "#1E335B", "#EFAB13", "#1B9DBD", "#F3F5F8"
 RES = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
@@ -130,6 +133,8 @@ class Section:
         self.frame: tk.Frame | None = None
         self.count: tk.Label | None = None
         self.entry: tk.Entry | None = None
+        self.up: tk.Button | None = None
+        self.down: tk.Button | None = None
 
 
 class ScrollFrame(ttk.Frame):
@@ -186,6 +191,12 @@ class Board:
         c.bind("<space>", lambda e: app.on_space())
         c.bind("<Delete>", lambda e: app.remove())
         c.bind("<Control-a>", lambda e: app.select_all())
+        for k in ("c", "C"):
+            c.bind(f"<Control-{k}>", lambda e: app.copy_clip())
+        for k in ("v", "V"):
+            c.bind(f"<Control-{k}>", lambda e: app.paste_clip())
+        for k in ("d", "D"):
+            c.bind(f"<Control-{k}>", lambda e: app.duplicate_selected())
         c.drop_target_register(DND_FILES)
         c.dnd_bind("<<Drop>>", app.on_drop)
 
@@ -211,6 +222,9 @@ class Board:
             top = y
             n = len(sec.tiles)
             sec.count.configure(text=f"{n} photo{'s' if n != 1 else ''}")
+            if sec.up is not None:
+                sec.up.configure(state="normal" if gi > 1 else "disabled")
+                sec.down.configure(state="normal" if gi < len(app.sections) - 1 else "disabled")
             c.create_window(self.PAD, y, anchor="nw", window=sec.frame, width=max(100, W - 2 * self.PAD - 4))
             y += 38
             rows = max(1, math.ceil(n / cols))
@@ -300,7 +314,14 @@ class App:
         root.title(f"{APP_NAME}  v{VERSION}")
         root.geometry("1340x880")
         root.minsize(1120, 740)
-        self.tmp = Path(tempfile.mkdtemp(prefix="dspc_"))
+        self._session_ok = False          # autosave stays off until the restore question has been answered
+        self._save_job = None
+        self._last_bak = 0.0
+        try:
+            WORK.mkdir(parents=True, exist_ok=True)
+            self.tmp = WORK
+        except OSError:
+            self.tmp = Path(tempfile.mkdtemp(prefix="dspc_"))
         self.q: queue.Queue = queue.Queue()
         self.inbox = inbox
         self.cancel = False
@@ -320,6 +341,11 @@ class App:
         self.big: dict[Path, Image.Image] = {}       # larger copies for the preview panel
         self.big_q: queue.Queue = queue.Queue()
         self.prev_tile: Tile | None = None
+        self.active_sec: Section | None = None
+        self._clip: list[core.Item] = []
+        self.pzoom, self.pcx, self.pcy = 1.0, 0.5, 0.5
+        self._pdisp: tuple[int, int] | None = None
+        self._pdrag = None
         self.prev_photo = None
         self._press = None
         self._dragging = False
@@ -338,8 +364,100 @@ class App:
         root.after(200, self._poll)
         root.after(150, self._init_split)
         root.after(2500, self.check_updates)
+        root.after(500, self._offer_restore)
+        root.after(30000, self._autosave_tick)
 
     def _init_split(self):
+        self.layout()
+
+    # ---- autosave: the board (sections, names, photo order) is saved a moment after every change
+    @staticmethod
+    def _read_session(p: Path) -> dict | None:
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            return d if isinstance(d.get("sections"), list) else None
+        except (OSError, ValueError, AttributeError):
+            return None
+
+    @staticmethod
+    def _count_session(d: dict | None) -> int:
+        return sum(len(s.get("tiles", [])) for s in d["sections"]) if d else 0
+
+    def _session_data(self) -> dict:
+        return {"saved": time.strftime("%Y-%m-%d %H:%M:%S"), "version": VERSION, "sections": [
+            {"name": s.name.get(), "tiles": [
+                {"path": str(t.item.path), "base_dir": str(t.item.base_dir), "from_zip": t.item.from_zip,
+                 "origin": t.item.origin, "fixed_out": t.item.fixed_out} for t in s.tiles]}
+            for s in self.sections]}
+
+    def _autosave_soon(self):
+        if self._session_ok and self._save_job is None:
+            self._save_job = self.root.after(1200, self.autosave)
+
+    def _autosave_tick(self):
+        self.autosave()
+        self.root.after(30000, self._autosave_tick)
+
+    def autosave(self):
+        self._save_job = None
+        if not self._session_ok:
+            return
+        try:
+            SESSION.parent.mkdir(parents=True, exist_ok=True)
+            data = self._session_data()
+            old = self._read_session(SESSION)
+            n_new = self._count_session(data)
+            # keep a backup of the last session that had photos (not more than every 5 minutes, or at once if the board is emptied)
+            if old and self._count_session(old) and (n_new == 0 or time.monotonic() - self._last_bak > 300):
+                if n_new == 0 or json.dumps(old["sections"]) != json.dumps(data["sections"]):
+                    shutil.copy2(SESSION, SESSION.with_suffix(".bak"))
+                    self._last_bak = time.monotonic()
+            tmp = SESSION.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+            os.replace(tmp, SESSION)
+        except OSError:
+            pass
+
+    def _offer_restore(self):
+        d = self._read_session(SESSION)
+        src = "your last session"
+        if not self._count_session(d):
+            d = self._read_session(SESSION.with_suffix(".bak"))
+            src = "an earlier session that was emptied"
+        n = self._count_session(d)
+        if d and n and not self.busy:
+            when = d.get("saved", "")
+            if messagebox.askyesno(APP_NAME, f"Restore {src}?\n\n{n} photo(s) in {len(d['sections'])} section(s), saved {when}.\n\n"
+                                   "Yes puts your sections and photos back exactly as you left them.\n"
+                                   "No starts empty (the saved copy is kept until you add new photos)."):
+                self._restore(d)
+        self._session_ok = True
+        self.autosave()
+
+    def _restore(self, d: dict):
+        have = {t.item.path for t in self.flat()}
+        missing = 0
+        for i, sd in enumerate(d["sections"]):
+            if i == 0:
+                sec = self.sections[0]
+            else:
+                sec = Section(sd.get("name", f"Section {i}"))
+                self._make_section_widgets(sec, self.boards[1].canvas, deletable=True)
+                self.sections.append(sec)
+            if i == 0 and sd.get("name"):
+                sec.name.set(sd["name"])
+            for td in sd.get("tiles", []):
+                p = Path(td["path"])
+                if not p.exists():
+                    missing += 1
+                    continue
+                if i == 0 and p in have:             # already added by a right-click this launch
+                    continue
+                it = core.Item(p, Path(td["base_dir"]), bool(td.get("from_zip")), td.get("origin", ""), bool(td.get("fixed_out")))
+                sec.tiles.append(Tile(it))
+                self._want_thumb(p)
+        self.log(f"Restored your last session ({len(self.flat())} photo(s))."
+                 + (f" {missing} photo(s) could not be found on disk and were skipped." if missing else ""))
         self.layout()
 
     # ---- settings
@@ -441,20 +559,27 @@ class App:
         for text, cmd in (("Add photos...", self.add_files), ("Add folder...", self.add_folder),
                           ("+ Add section", self.add_section)):
             ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=(0, 4))
-        self.movebtn = ttk.Menubutton(bar, text="Move selected to...")
+        self.movebtn = ttk.Menubutton(bar, text="Move to...")
         self.movemenu = tk.Menu(self.movebtn, tearoff=0, postcommand=self._fill_move_menu)
         self.movebtn["menu"] = self.movemenu
         self.movebtn.pack(side="left", padx=(0, 4))
+        self.copybtn = ttk.Menubutton(bar, text="Copy to...")
+        self.copymenu = tk.Menu(self.copybtn, tearoff=0, postcommand=self._fill_copy_menu)
+        self.copybtn["menu"] = self.copymenu
+        self.copybtn.pack(side="left", padx=(0, 4))
         for text, cmd in (("Sort A-Z", self.sort_name), ("Sort by date", self.sort_date),
-                          ("Remove selected", self.remove), ("Clear all", self.clear)):
+                          ("Remove", self.remove), ("Clear all", self.clear)):
             ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=(0, 4))
         ttk.Label(bar, text="Size").pack(side="left", padx=(10, 2))
         ttk.Scale(bar, from_=90, to=300, value=self.thumb_size, length=110, command=self._size_changed).pack(side="left")
 
-        tk.Label(left, anchor="w", bg="#FFF6DC", fg=NAVY, padx=8, pady=3, font=("Segoe UI", 9),
+        tip = tk.Label(left, anchor="w", justify="left", wraplength=700, bg="#FFF6DC", fg=NAVY, padx=8, pady=3, font=("Segoe UI", 9),
                  text="Drop photos, PDFs or zip files here. Drag a photo into a section. To select many photos, drag a box, or use Ctrl or Shift. "
-                      "Put the pointer on a photo to see it large at the top right. Double-click a photo for a full-size view."
-                 ).pack(fill="x", pady=(0, 4))
+                      "Ctrl+C then Ctrl+V puts a copy of a photo in another section. Point at a photo to see it large at the top right "
+                      "(use the mouse wheel there to zoom). Double-click a photo for a full-size view."
+                 )
+        tip.pack(fill="x", pady=(0, 4))
+        tip.bind("<Configure>", lambda e: tip.configure(wraplength=max(300, e.width - 20)))
 
         # two boards in a resizable split: pinned top section above, scrolling sections below
         self.pw = ttk.PanedWindow(left, orient="vertical")
@@ -480,6 +605,17 @@ class App:
         self.preview = tk.Label(pv, bg="#E8ECF2", text="Hover over or select a photo\nto see it large here",
                                 fg="#6B778A", font=("Segoe UI", 10))
         self.preview.pack(fill="both", expand=True)
+        zb = tk.Frame(right)
+        zb.pack(fill="x", padx=(8, 0), pady=(2, 0))
+        for text, cmd in (("\u2212", lambda: self._pz_set(self.pzoom / 1.4)), ("+", lambda: self._pz_set(self.pzoom * 1.4)),
+                          ("Fit", lambda: self._pz_set(1.0))):
+            ttk.Button(zb, text=text, width=4, command=cmd).pack(side="left", padx=(0, 3))
+        self.zlabel = tk.Label(zb, text="Zoom 100%. Mouse wheel zooms, drag moves, double-click resets.", fg="#6B778A", font=("Segoe UI", 8))
+        self.zlabel.pack(side="left", padx=4)
+        self.preview.bind("<MouseWheel>", self._pz_wheel)
+        self.preview.bind("<ButtonPress-1>", self._pz_press)
+        self.preview.bind("<B1-Motion>", self._pz_drag)
+        self.preview.bind("<Double-Button-1>", lambda e: self._pz_set(1.0))
         self.prevcap = tk.Label(right, anchor="w", justify="left", fg=NAVY, font=("Segoe UI", 9, "bold"), wraplength=PREVIEW_W)
         self.prevcap.pack(fill="x", pady=(2, 4), padx=(8, 0))
 
@@ -596,16 +732,45 @@ class App:
     # ---- sections
     def _make_section_widgets(self, sec: Section, parent, deletable: bool):
         f = tk.Frame(parent, bg=NAVY)
-        tk.Label(f, text="Section name:", bg=NAVY, fg="white", font=("Segoe UI", 9)).pack(side="left", padx=(8, 4))
-        e = tk.Entry(f, textvariable=sec.name, width=26, font=("Segoe UI", 10, "bold"))
-        e.pack(side="left", pady=4)
-        e.bind("<KeyRelease>", lambda ev: self.schedule_layout())
-        sec.count = tk.Label(f, text="", bg=NAVY, fg=GOLD, font=("Segoe UI", 9))
-        sec.count.pack(side="left", padx=10)
+        sec.count = tk.Label(f, text="", bg=NAVY, fg=GOLD, font=("Segoe UI", 9, "bold"), width=10, anchor="w")
+        sec.count.pack(side="left", padx=(8, 4))
+        tk.Label(f, text="Section name:", bg=NAVY, fg="white", font=("Segoe UI", 9)).pack(side="left", padx=(0, 4))
         if deletable:
             tk.Button(f, text="Remove section", command=lambda: self.remove_section(sec), relief="flat",
-                      bg="#33497A", fg="white", font=("Segoe UI", 8)).pack(side="right", padx=8)
+                      bg="#33497A", fg="white", font=("Segoe UI", 8)).pack(side="right", padx=(4, 8))
+            sec.down = tk.Button(f, text="\u25BC", width=3, command=lambda: self.move_section(sec, 1), relief="flat",
+                                 bg="#33497A", fg="white", disabledforeground="#6F7FA3", font=("Segoe UI", 8))
+            sec.down.pack(side="right", padx=1)
+            sec.up = tk.Button(f, text="\u25B2", width=3, command=lambda: self.move_section(sec, -1), relief="flat",
+                               bg="#33497A", fg="white", disabledforeground="#6F7FA3", font=("Segoe UI", 8))
+            sec.up.pack(side="right", padx=1)
+        e = tk.Entry(f, textvariable=sec.name, width=10, font=("Segoe UI", 10, "bold"))
+        e.pack(side="left", fill="x", expand=True, pady=4, padx=(0, 6))
+        e.bind("<KeyRelease>", lambda ev: self.schedule_layout())
+
+        def wheel(ev, c=parent):          # keep scrolling when the pointer is over a section header
+            c.yview_scroll(int(-ev.delta / 120) * 2, "units")
+            return "break"
+        for w in (f, *f.winfo_children()):
+            w.bind("<MouseWheel>", wheel)
         sec.frame, sec.entry = f, e
+
+    def move_section(self, sec: Section, d: int):
+        i = self.sections.index(sec)
+        j = i + d
+        if i < 1 or j < 1 or j >= len(self.sections):
+            return
+        self.sections[i], self.sections[j] = self.sections[j], self.sections[i]
+        self.layout()
+        self.root.update_idletasks()
+        b = self.boards[1]
+        c = b.canvas
+        for y0, y1, gi, _ in b.bands:
+            if gi == j:
+                total = float(c.cget("scrollregion").split()[3])
+                if y0 < c.canvasy(0) or y1 > c.canvasy(c.winfo_height()):
+                    c.yview_moveto(max(0.0, (y0 - 6) / total))
+                break
 
     def add_section(self):
         sec = Section(f"Section {len(self.sections)}")
@@ -629,6 +794,62 @@ class App:
         self.movemenu.delete(0, "end")
         for sec in self.sections:
             self.movemenu.add_command(label=sec.name.get() or "(no name)", command=lambda s=sec: self.move_selected_to(s))
+
+    def _fill_copy_menu(self):
+        self.copymenu.delete(0, "end")
+        for sec in self.sections:
+            self.copymenu.add_command(label=sec.name.get() or "(no name)", command=lambda s=sec: self.copy_selected_to(s))
+
+    def _selected_in_order(self) -> list[Tile]:
+        return [t for t in self.flat() if t in self.selected]
+
+    def copy_selected_to(self, target: Section):
+        src = self._selected_in_order()
+        if not src:
+            self.log("Select a photo first, then choose a section to copy it to.")
+            return
+        target.tiles.extend(Tile(replace(t.item)) for t in src)
+        self.log(f"Copied {len(src)} photo(s) to '{target.name.get()}'. The originals stay where they are.")
+        self.layout()
+
+    def duplicate_selected(self):
+        if self.busy:
+            return "break"
+        n = 0
+        for s in self.sections:
+            out: list[Tile] = []
+            for t in s.tiles:
+                out.append(t)
+                if t in self.selected:
+                    out.append(Tile(replace(t.item)))
+                    n += 1
+            s.tiles = out
+        if n:
+            self.log(f"Duplicated {n} photo(s) next to the original.")
+            self.layout()
+        return "break"
+
+    def copy_clip(self):
+        src = self._selected_in_order()
+        self._clip = [t.item for t in src]
+        if src:
+            self.log(f"Copied {len(src)} photo(s). Click a photo or section, then press Ctrl+V to paste.")
+        return "break"
+
+    def paste_clip(self):
+        if self.busy or not self._clip:
+            return "break"
+        target = self.active_sec if self.active_sec in self.sections else self.sections[0]
+        new = [Tile(replace(it)) for it in self._clip]
+        at = target.tiles.index(self.cursor) + 1 if self.cursor in target.tiles else len(target.tiles)
+        target.tiles[at:at] = new
+        self.selected = set(new)
+        self.cursor = self.anchor = new[-1]
+        self.log(f"Pasted {len(new)} photo(s) into '{target.name.get()}'.")
+        self.layout()
+        for b in self.boards:
+            b.see(new[-1])
+        return "break"
 
     def move_selected_to(self, target: Section):
         moving = [t for t in self.flat() if t in self.selected]
@@ -794,8 +1015,8 @@ class App:
                     except Exception:  # noqa: BLE001
                         pass
                     im = ImageOps.exif_transpose(im).convert("RGB")
-                    im.thumbnail((1600, 1600))
-                    if len(self.big) > 24:
+                    im.thumbnail((3000, 3000))
+                    if len(self.big) > 8:
                         self.big.pop(next(iter(self.big)))
                     self.big[path] = im.copy()
             except Exception:  # noqa: BLE001
@@ -823,6 +1044,8 @@ class App:
 
     # ---- the large preview panel (top right)
     def set_preview(self, tile: Tile | None):
+        if tile is not self.prev_tile:
+            self.pzoom, self.pcx, self.pcy = 1.0, 0.5, 0.5
         self.prev_tile = tile
         if tile is None:
             self.preview.configure(image="", text="Hover over or select a photo\nto see it large here")
@@ -842,11 +1065,59 @@ class App:
         pil = self.big.get(t.item.path) or self.thumbs.get(t.item.path)
         if pil is None:
             self.preview.configure(image="", text="Loading...")
+            self._pdisp = None
             return
-        im = pil.copy()
-        im.thumbnail((self.pv_w - 4, self.pv_h - 4), Image.LANCZOS)
+        z = self.pzoom
+        aw, ah = max(50, self.pv_w - 4), max(50, self.pv_h - 4)
+        if z > 1.0:
+            W, H = pil.size
+            cw, chh = max(8, int(W / z)), max(8, int(H / z))
+            x0 = int(min(max(self.pcx * W - cw / 2, 0), W - cw))
+            y0 = int(min(max(self.pcy * H - chh / 2, 0), H - chh))
+            self.pcx, self.pcy = (x0 + cw / 2) / W, (y0 + chh / 2) / H
+            im = pil.crop((x0, y0, x0 + cw, y0 + chh))
+            k = min(aw / im.width, ah / im.height)
+            im = im.resize((max(1, int(im.width * k)), max(1, int(im.height * k))), Image.LANCZOS)
+        else:
+            im = pil.copy()
+            im.thumbnail((aw, ah), Image.LANCZOS)
+        self._pdisp = im.size
         self.prev_photo = ImageTk.PhotoImage(im)
         self.preview.configure(image=self.prev_photo, text="")
+        self.zlabel.configure(text=f"Zoom {int(z * 100)}%. Mouse wheel zooms, drag moves, double-click resets.")
+
+    def _pz_set(self, z2: float, mx: int | None = None, my: int | None = None):
+        if self.prev_tile is None or self._pdisp is None:
+            return
+        z = self.pzoom
+        z2 = min(8.0, max(1.0, z2))
+        if mx is not None and my is not None:
+            dw, dh = self._pdisp
+            lw, lh = self.preview.winfo_width(), self.preview.winfo_height()
+            u = min(1.0, max(0.0, (mx - (lw - dw) / 2) / dw))
+            v = min(1.0, max(0.0, (my - (lh - dh) / 2) / dh))
+            fx, fy = self.pcx - 0.5 / z + u / z, self.pcy - 0.5 / z + v / z      # point under the pointer stays put
+            self.pcx, self.pcy = fx - u / z2 + 0.5 / z2, fy - v / z2 + 0.5 / z2
+        self.pzoom = z2
+        if z2 <= 1.0:
+            self.pcx = self.pcy = 0.5
+        self._render_preview()
+
+    def _pz_wheel(self, e):
+        self._pz_set(self.pzoom * (1.25 if e.delta > 0 else 1 / 1.25), e.x, e.y)
+        return "break"
+
+    def _pz_press(self, e):
+        self._pdrag = (e.x, e.y, self.pcx, self.pcy)
+
+    def _pz_drag(self, e):
+        if not self._pdrag or self.pzoom <= 1.0 or not self._pdisp:
+            return
+        sx, sy, cx0, cy0 = self._pdrag
+        dw, dh = self._pdisp
+        self.pcx = cx0 - (e.x - sx) / (dw * self.pzoom)
+        self.pcy = cy0 - (e.y - sy) / (dh * self.pzoom)
+        self._render_preview()
 
     def on_hover(self, board: Board, e):
         if self._press or self.busy:
@@ -868,12 +1139,16 @@ class App:
         self._relayout_job = None
         for b in self.boards:
             b.layout()
+        self._autosave_soon()
 
     # ---- mouse handling
     def on_press(self, board: Board, e):
         board.canvas.focus_set()
         cx, cy = board.canvas.canvasx(e.x), board.canvas.canvasy(e.y)
         hit = board.tile_at(cx, cy)
+        gi_active = board.band_at(cy)
+        if gi_active is not None and gi_active < len(self.sections):
+            self.active_sec = self.sections[gi_active]
         self._press = (board, cx, cy, hit, e.state, e.x_root, e.y_root)
         self._dragging = False
         if self.busy:
@@ -1128,12 +1403,17 @@ class App:
         if self.v["dest_mode"].get() == "dir" and mode != "rename" and not self.v["dest"].get().strip():
             messagebox.showinfo(APP_NAME, "Choose a folder with Browse... or switch back to 'In a subfolder'.")
             return
+        paths = [j.item.path for j in jobs]
+        if mode == "rename" and len(set(paths)) != len(paths):
+            messagebox.showinfo(APP_NAME, "A photo is in more than one section. Renaming the original file cannot do that.\n\n"
+                                "Choose 'Convert to JPG' or 'Copy with new names' instead, or remove the extra copies.")
+            return
         if mode == "rename":
             if not messagebox.askyesno(APP_NAME, f"{len(jobs)} original file(s) will be RENAMED where they are.\n"
                                        "Nothing is copied. Continue?"):
                 return
         elif o.delete_heic:
-            n = sum(1 for j in jobs if j.item.is_heic and not j.item.from_zip)
+            n = len({j.item.path for j in jobs if j.item.is_heic and not j.item.from_zip})
             if n and not messagebox.askyesno(
                     APP_NAME, f"{n} original HEIC file(s) will be {'PERMANENTLY DELETED' if o.permanent_delete else 'sent to the Recycle Bin'} "
                     "after each JPG is verified.\n\nContinue?"):
@@ -1174,9 +1454,14 @@ class App:
         self.log(msg)
         if bad:
             self.log("Failed photos were NOT touched: " + ", ".join(r.src.name for r in bad))
-        done = {r.src for r in ok}
-        for s in self.sections:
-            s.tiles = [t for t in s.tiles if t.item.path not in done]
+        if self.v["mode"].get() == "rename":
+            done = {r.src for r in ok}
+            for s in self.sections:
+                s.tiles = [t for t in s.tiles if t.item.path not in done]
+        else:
+            okids = {id(j.item) for j, r in zip(jobs, res) if r.ok}     # one result per job, in order
+            for s in self.sections:
+                s.tiles = [t for t in s.tiles if id(t.item) not in okids]
         order = self.flat()
         self.selected = {t for t in self.selected if t in order}
         if self.cursor not in order:
@@ -1471,7 +1756,11 @@ class App:
             return
         self.cancel = True
         self._save_settings()
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        self.autosave()
+        if not self.flat() and self.tmp == WORK:
+            shutil.rmtree(self.tmp, ignore_errors=True)     # nothing to restore, so clear the extracted pages
+        elif self.tmp != WORK:
+            shutil.rmtree(self.tmp, ignore_errors=True)
         self.root.destroy()
 
 

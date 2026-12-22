@@ -266,7 +266,7 @@ def delete_original(path: Path, permanent: bool) -> None:
         send2trash(str(path))
 
 
-def _convert_one(job: Job, opts: Options) -> Result:
+def _convert_one(job: Job, opts: Options, delete_ok: bool = True) -> Result:
     it = job.item
     res = Result(src=it.path)
     try:
@@ -285,7 +285,7 @@ def _convert_one(job: Job, opts: Options) -> Result:
                 pass
             return res
         res.out, res.ok = out, True
-        if opts.delete_heic and it.is_heic and not it.from_zip:
+        if opts.delete_heic and delete_ok and it.is_heic and not it.from_zip:
             try:
                 delete_original(it.path, opts.permanent_delete)
                 res.deleted = True
@@ -394,11 +394,17 @@ def run_jobs(
         return _rename_in_place(jobs, log, progress, cancelled)
     results: list[Result] = []
     total = len(jobs)
+    # A photo can sit in several sections. Delete its original only after the LAST copy is made, and never if any copy failed.
+    last = {job.item.path: i for i, job in enumerate(jobs)}
+    failed: set[Path] = set()
     for i, job in enumerate(jobs):
         if cancelled():
             log("Stopped by user.")
             break
-        res = _copy_one(job) if opts.mode == "copy" else _convert_one(job, opts)
+        delete_ok = last[job.item.path] == i and job.item.path not in failed
+        res = _copy_one(job) if opts.mode == "copy" else _convert_one(job, opts, delete_ok)
+        if not res.ok:
+            failed.add(job.item.path)
         results.append(res)
         if res.ok:
             extra = " (original deleted)" if res.deleted else ""
