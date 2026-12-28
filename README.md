@@ -39,3 +39,7 @@ Source code: GNU GPL v3 or later (see `LICENSE`). The Windows build of pillow-he
 
 ## What's new in 1.0.5
 - New video guide and in-app guide (13 steps) that show every feature, including sections, copying photos, zoom, autosave and Recently removed.
+
+## What's new in 1.0.6
+
+- Fixed: opening the app by right-clicking the desktop or a very large folder could close or freeze it. It now asks first when a folder holds more than 200 photos, and holds up to 2,000 photos at a time.

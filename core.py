@@ -155,7 +155,27 @@ def render_pdf_pages(pdf_path: Path, dest: Path) -> list[Path]:
     return out
 
 
-def collect(paths: list[str | Path], subfolder: str, tmp_root: Path) -> tuple[list[Item], list[str]]:
+def count_images(folder: Path, subfolder: str) -> tuple[int, int, int]:
+    """(all photos, photos directly in the folder, online-only photos) without opening any file."""
+    skip_dir = subfolder.lower() if subfolder else None
+    total = top = online = 0
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() != skip_dir]
+        for f in files:
+            fp = Path(root) / f
+            if not is_image(fp):
+                continue
+            total += 1
+            top += Path(root) == folder
+            try:
+                online += bool(getattr(os.stat(fp), "st_file_attributes", 0) & 0x400000)   # cloud file, not on this PC yet
+            except OSError:
+                pass
+    return total, top, online
+
+
+def collect(paths: list[str | Path], subfolder: str, tmp_root: Path,
+            shallow: frozenset | set = frozenset()) -> tuple[list[Item], list[str]]:
     """Turn dropped files / folders / zips into a flat list of Items."""
     items: list[Item] = []
     notes: list[str] = []
@@ -169,10 +189,10 @@ def collect(paths: list[str | Path], subfolder: str, tmp_root: Path) -> tuple[li
         if p.is_dir():
             found = 0
             for root, dirs, files in os.walk(p):
-                dirs[:] = sorted(
-                    (d for d in dirs if not d.startswith(".") and d.lower() != skip_dir),
-                    key=natural_key,
-                )
+                if p in shallow:
+                    dirs[:] = []
+                else:
+                    dirs[:] = sorted((d for d in dirs if not d.startswith(".") and d.lower() != skip_dir), key=natural_key)
                 for f in sorted(files, key=natural_key):
                     fp = Path(root) / f
                     if is_image(fp):

@@ -36,7 +36,9 @@ from tkinterdnd2 import DND_FILES, TkinterDnD
 import core
 
 APP_NAME = "Dryspace Photo Converter"
-VERSION = "1.0.5"
+VERSION = "1.0.6"
+MAX_PHOTOS = 2000        # more than this on the board runs Windows out of graphics handles and the app crashes
+ASK_ABOVE = 200          # ask before loading a folder with more photos than this
 REPO = "DS-JS1/dryspace-photo-converter"
 FEEDBACK_EMAIL = "jamie@dryspace.com.au"
 RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
@@ -958,21 +960,29 @@ class App:
         return None
 
     # ---- adding / removing photos
-    def add_paths(self, paths: list[str], section: Section | None = None):
+    def add_paths(self, paths: list[str], section: Section | None = None) -> int:
         if self.busy:
             self.log("Busy - add photos when the current job has finished.")
-            return
+            return 0
         section = section if section is not None and not section.trash else self.sections[0]
         if any(str(p).lower().endswith(".pdf") for p in paths):
             self.log("Reading PDF pages... please wait.")
             self.root.update_idletasks()
-        items, notes = core.collect(paths, self.subfolder(), self.tmp)
+        paths, shallow = self._check_big_folders(paths)
+        if not paths:
+            return 0
+        items, notes = core.collect(paths, self.subfolder(), self.tmp, shallow)
         trash = self.trash
         removed = {t.item.path: t for t in trash.tiles} if trash else {}
         have = {t.item.path for t in self.flat()} - set(removed)
         added = 0
+        room = MAX_PHOTOS - len(self.flat())
+        skipped = 0
         for it in items:
             if it.path in have:
+                continue
+            if added >= room:
+                skipped += 1
                 continue
             if it.path in removed:                      # it was removed earlier: put that one back
                 trash.tiles.remove(removed.pop(it.path))
@@ -984,10 +994,54 @@ class App:
             added += 1
         for n in notes:
             self.log(n)
+        if skipped:
+            notes.append(f"The app holds up to {MAX_PHOTOS:,} photos at a time. {skipped:,} photo(s) were not added.")
+            messagebox.showwarning(APP_NAME, notes[-1] + "\n\nConvert and clear these first, then add the rest.")
+            self.log(notes[-1])
         if added:
             self.log(f"Added {added} photo(s) to '{section.name.get()}'.")
         self.layout()
         self.last_arrival = time.monotonic()
+        return added
+
+    def _check_big_folders(self, paths: list[str]) -> tuple[list[str], set[Path]]:
+        """Right-clicking the desktop or a top-level folder can hand over thousands of photos, so ask first."""
+        keep, shallow = [], set()
+        room = MAX_PHOTOS - len(self.flat())
+        for raw in paths:
+            p = Path(raw)
+            if not p.is_dir():
+                keep.append(raw)
+                continue
+            total, top, online = core.count_images(p, self.subfolder())
+            if total <= ASK_ABOVE and total <= room:
+                keep.append(raw)
+                continue
+            text = f"The folder '{p.name}' holds {total:,} photos, including the folders inside it."
+            if online:
+                text += f"\n{online:,} of them are online only and would have to be downloaded."
+            top_fits = 0 < top <= room and top < total
+            if total <= room:
+                if top_fits:
+                    ans = messagebox.askyesnocancel(APP_NAME, text + f"\n\nYes: add all {total:,}\n"
+                                                    f"No: add only the {top:,} directly in this folder\nCancel: add nothing")
+                else:
+                    ans = True if messagebox.askyesno(APP_NAME, text + "\n\nAdd them all?", default="no") else None
+            else:
+                text += f"\n\nThat is more than the app can hold ({MAX_PHOTOS:,} at a time)."
+                if top_fits:
+                    ans = False if messagebox.askyesno(APP_NAME, text + f"\n\nAdd only the {top:,} directly in this folder?",
+                                                       default="no") else None
+                else:
+                    messagebox.showinfo(APP_NAME, text + "\n\nOpen a smaller folder inside it instead.")
+                    ans = None
+            if ans is None:
+                self.log(f"Nothing added from '{p.name}'.")
+                continue
+            keep.append(raw)
+            if ans is False:
+                shallow.add(p)
+        return keep, shallow
 
     def on_drop(self, event):
         section = self.sections[0]
@@ -996,7 +1050,8 @@ class App:
             gi = b.band_at(b.canvas.canvasy(event.y_root - b.canvas.winfo_rooty()))
             if gi is not None:
                 section = self.sections[gi]
-        self.add_paths(list(self.root.tk.splitlist(event.data)), section)
+        dropped = list(self.root.tk.splitlist(event.data))
+        self.root.after(50, lambda: self.add_paths(dropped, section))     # let Explorer finish the drag before any question
 
     def add_files(self):
         f = filedialog.askopenfilenames(title="Choose photos, PDFs or zip files", filetypes=[
@@ -1111,7 +1166,7 @@ class App:
 
     def photo(self, tile: Tile, size: int):
         pil = self.thumbs.get(tile.item.path)
-        key = (tile.item.path, size, pil is not None)
+        key = (tile.item.path, size, True) if pil is not None else (None, size, False)     # one shared placeholder per size
         ph = self.photos.get(key)
         if ph is None:
             if pil is None:
@@ -1626,11 +1681,11 @@ class App:
         try:
             while True:
                 paths, auto = self.inbox.get_nowait()
-                self.add_paths(paths)
+                added = self.add_paths(paths)
                 self.root.deiconify()
                 self.root.lift()
                 self.root.focus_force()
-                if auto:
+                if added and auto:          # nothing added (e.g. cancelled): never start converting
                     self.auto_pending = True
         except queue.Empty:
             pass
